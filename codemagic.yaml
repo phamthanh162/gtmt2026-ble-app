@@ -1,0 +1,25 @@
+﻿workflows:
+  gtmt2026-ios-android:
+    name: GTMT 2026 iOS & Android Build
+    max_build_duration: 20
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+    scripts:
+      - name: Generate iOS & Android project + Permissions
+        script: |
+          flutter create . --project-name gtmt2026_ble_app --org com.gtmt2026
+          python3 scripts/configure_platforms.py
+      - name: Get Flutter packages
+        script: flutter pub get
+      - name: Build Android APK
+        script: flutter build apk --release
+      - name: Build unsigned iOS IPA
+        script: |
+          flutter build ios --release --no-codesign
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r gtmt2026_ios_unsigned.ipa Payload
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk
+      - gtmt2026_ios_unsigned.ipa
