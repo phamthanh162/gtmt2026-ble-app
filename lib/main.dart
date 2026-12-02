@@ -140,8 +140,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isScanning = false;
   bool _demoMode = false;
   double _pathLossN = 2.5;
-  double _mapSize = 6.0;
-  String _statusText = 'ChÆ°a quÃ©t BLE';
+  final double _mapSize = 6.0;
+  String _statusText = 'Chưa quét BLE';
 
   StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
@@ -185,7 +185,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ].request();
       final ok = statuses.values.every((s) => s.isGranted || s.isLimited);
       if (!ok) {
-        setState(() => _statusText = 'Thiáº¿u quyá»n Bluetooth / Vá»‹ trÃ­ trÃªn Android');
+        setState(() => _statusText = 'Thiếu quyền Bluetooth / Vị trí trên Android');
         return false;
       }
     }
@@ -226,10 +226,10 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       setState(() {
         _isScanning = true;
-        _statusText = 'Äang quÃ©t gÃ³i quáº£ng bÃ¡ BLE (0x02FF)...';
+        _statusText = 'Đang quét gói quảng bá BLE (0x02FF)...';
       });
     } catch (e) {
-      setState(() => _statusText = 'Lá»—i báº­t BLE: $e');
+      setState(() => _statusText = 'Lỗi bật BLE: $e');
     }
   }
 
@@ -238,38 +238,48 @@ class _HomeScreenState extends State<HomeScreen> {
     await _scanSub?.cancel();
     setState(() {
       _isScanning = false;
-      _statusText = 'ÄÃ£ dá»«ng quÃ©t';
+      _statusText = 'Đã dừng quét';
     });
+  }
+
+  void _emitDemoPackets() {
+    final rng = Random();
+    final baseRssi = {1: -73, 2: -69, 3: -66};
+    final baseTemp = {1: 262, 2: 268, 3: 272};
+    final baseHum = {1: 485, 2: 510, 3: 495};
+    final baseLux = {1: 218, 2: 185, 3: 310};
+
+    for (final id in [1, 2, 3]) {
+      final n = _nodes[id]!;
+      if (!n.isActive || n.name.startsWith('DEMO_')) {
+        final simRssi = baseRssi[id]! + rng.nextInt(5) - 2;
+        final simTemp = baseTemp[id]! + rng.nextInt(3) - 1;
+        final simHum = baseHum[id]! + rng.nextInt(5) - 2;
+        final simLux = baseLux[id]! + rng.nextInt(11) - 5;
+        final payload = <int>[
+          id,
+          0x13,
+          simTemp & 0xFF,
+          (simTemp >> 8) & 0xFF,
+          simHum & 0xFF,
+          (simHum >> 8) & 0xFF,
+          simLux & 0xFF,
+          (simLux >> 8) & 0xFF,
+          (-59) & 0xFF,
+        ];
+        n.updateFromPayload(payload, simRssi, _pathLossN, 'DEMO_N$id');
+      }
+    }
   }
 
   void _toggleDemoMode(bool val) {
     _demoTimer?.cancel();
     setState(() => _demoMode = val);
     if (val) {
-      final rng = Random();
+      _emitDemoPackets();
+      setState(() {});
       _demoTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-        // Gia lap them Node 2 & Node 3 (neu chua co kit that) de test dinh vi
-        for (final id in [2, 3]) {
-          final n = _nodes[id]!;
-          if (!n.isActive || n.name.startsWith('DEMO_')) {
-            final simRssi = id == 2 ? (-66 + rng.nextInt(5) - 2) : (-71 + rng.nextInt(5) - 2);
-            final simTemp = id == 2 ? 268 : 272;
-            final simHum = id == 2 ? 510 : 495;
-            final simLux = id == 2 ? 185 : 310;
-            final payload = <int>[
-              id,
-              0x13,
-              simTemp & 0xFF,
-              (simTemp >> 8) & 0xFF,
-              simHum & 0xFF,
-              (simHum >> 8) & 0xFF,
-              simLux & 0xFF,
-              (simLux >> 8) & 0xFF,
-              (-59) & 0xFF,
-            ];
-            n.updateFromPayload(payload, simRssi, _pathLossN, 'DEMO_N$id');
-          }
-        }
+        _emitDemoPackets();
         if (mounted) setState(() {});
       });
     }
@@ -286,19 +296,19 @@ class _HomeScreenState extends State<HomeScreen> {
     final x2 = n2.anchorX, y2 = n2.anchorY, r2 = n2.distanceM;
     final x3 = n3.anchorX, y3 = n3.anchorY, r3 = n3.distanceM;
 
-    final A = 2 * (x2 - x1);
-    final B = 2 * (y2 - y1);
-    final C = r1 * r1 - r2 * r2 - x1 * x1 + x2 * x2 - y1 * y1 + y2 * y2;
+    final a = 2 * (x2 - x1);
+    final b = 2 * (y2 - y1);
+    final c = r1 * r1 - r2 * r2 - x1 * x1 + x2 * x2 - y1 * y1 + y2 * y2;
 
-    final D = 2 * (x3 - x2);
-    final E = 2 * (y3 - y2);
-    final F = r2 * r2 - r3 * r3 - x2 * x2 + x3 * x3 - y2 * y2 + y3 * y3;
+    final d = 2 * (x3 - x2);
+    final e = 2 * (y3 - y2);
+    final f = r2 * r2 - r3 * r3 - x2 * x2 + x3 * x3 - y2 * y2 + y3 * y3;
 
-    final det = A * E - B * D;
+    final det = a * e - b * d;
     if (det.abs() < 1e-6) return null;
 
-    double x = (C * E - F * B) / det;
-    double y = (A * F - D * C) / det;
+    double x = (c * e - f * b) / det;
+    double y = (a * f - d * c) / det;
     x = x.clamp(0.0, _mapSize);
     y = y.clamp(0.0, _mapSize);
     return Offset(x, y);
@@ -349,7 +359,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 FilledButton.icon(
                   onPressed: _isScanning ? _stopScan : _startScan,
                   icon: Icon(_isScanning ? Icons.stop : Icons.bluetooth_searching),
-                  label: Text(_isScanning ? 'Dá»«ng quÃ©t' : 'QuÃ©t BLE'),
+                  label: Text(_isScanning ? 'Dừng quét' : 'Quét BLE'),
                   style: FilledButton.styleFrom(
                     backgroundColor: _isScanning ? Colors.red.shade700 : const Color(0xFF1E3A5F),
                   ),
@@ -368,11 +378,11 @@ class _HomeScreenState extends State<HomeScreen> {
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.sensors),
-            label: 'Cáº£m biáº¿n (CÃ¢u 1)',
+            label: 'Cảm biến (Câu 1)',
           ),
           NavigationDestination(
             icon: Icon(Icons.location_on),
-            label: 'Äá»‹nh vá»‹ (CÃ¢u 2)',
+            label: 'Định vị (Câu 2)',
           ),
         ],
       ),
@@ -426,9 +436,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _metricBox('Nhiá»‡t Ä‘á»™', active ? '${node.tempC.toStringAsFixed(1)} Â°C' : '--', Colors.red.shade700),
-                    _metricBox('Äá»™ áº©m', active ? '${node.humRh.toStringAsFixed(1)} %' : '--', Colors.blue.shade700),
-                    _metricBox('Ãnh sÃ¡ng', active ? '${node.lux} lx' : '--', Colors.orange.shade800),
+                    _metricBox('Nhiệt độ', active ? '${node.tempC.toStringAsFixed(1)} °C' : '--', Colors.red.shade700),
+                    _metricBox('Độ ẩm', active ? '${node.humRh.toStringAsFixed(1)} %' : '--', Colors.blue.shade700),
+                    _metricBox('Ánh sáng', active ? '${node.lux} lx' : '--', Colors.orange.shade800),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -438,7 +448,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     _infoChip('RSSI: ${active ? "${node.rawRssi} dBm" : "--"}'),
                     _infoChip('Kalman: ${active ? "${node.filteredRssi.toStringAsFixed(1)} dBm" : "--"}'),
-                    _infoChip('Khoáº£ng cÃ¡ch: ${active ? "${node.distanceM.toStringAsFixed(2)} m" : "--"}'),
+                    _infoChip('Khoảng cách: ${active ? "${node.distanceM.toStringAsFixed(2)} m" : "--"}'),
                     _infoChip('DHT11: ${active ? (node.dhtOk ? "OK" : "ERR") : "--"}'),
                     _infoChip('BH1750: ${active ? (node.bhOk ? "OK" : "ERR") : "--"}'),
                   ],
@@ -473,14 +483,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        pos != null ? 'Vá»‹ trÃ­ hiá»‡n táº¡i: PHÃ’NG $room' : 'ChÆ°a Ä‘á»§ 3 Beacon hoáº¡t Ä‘á»™ng',
+                        pos != null ? 'Vị trí hiện tại: PHÒNG $room' : 'Chưa đủ 3 Beacon hoạt động',
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         pos != null
-                            ? 'Tá»a Ä‘á»™ Æ°á»›c lÆ°á»£ng: (${pos.dx.toStringAsFixed(2)} m, ${pos.dy.toStringAsFixed(2)} m)'
-                            : 'Cáº§n báº­t Ä‘á»§ Node 1, 2, 3 (hoáº·c báº­t thá»­ cÃ´ng táº¯c Demo 3N á»Ÿ gÃ³c pháº£i trÃªn)',
+                            ? 'Tọa độ ước lượng: (${pos.dx.toStringAsFixed(2)} m, ${pos.dy.toStringAsFixed(2)} m)'
+                            : 'Cần bật đủ Node 1, 2, 3 (hoặc bật công tắc Demo 3N ở góc phải trên)',
                         style: const TextStyle(fontSize: 13),
                       ),
                     ],
@@ -514,7 +524,7 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Há»‡ sá»‘ suy hao mÃ´i trÆ°á»ng n = ${_pathLossN.toStringAsFixed(1)} (Hiá»‡u chá»‰nh RSSI)',
+                  'Hệ số suy hao môi trường n = ${_pathLossN.toStringAsFixed(1)} (Hiệu chỉnh RSSI)',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 Slider(
@@ -556,10 +566,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-extension _ColorHelper on Colors {
-  static Color slate(int shade) => const Color(0xFFF8FAFC);
-}
-
 // ============================================================================
 // VE BAN DO 4 PHONG & VI TRI NGUOI DUNG (2D)
 // ============================================================================
@@ -583,14 +589,12 @@ class IndoorMapPainter extends CustomPainter {
       ..color = const Color(0xFFCBD5E1)
       ..strokeWidth = 1;
 
-    // Ve luoi 6x6m
     for (int i = 0; i <= 6; i++) {
       final pos = size.width * i / 6.0;
       canvas.drawLine(Offset(pos, 0), Offset(pos, size.height), gridPaint);
       canvas.drawLine(Offset(0, pos), Offset(size.width, pos), gridPaint);
     }
 
-    // Duong chia 4 phong
     final wallPaint = Paint()
       ..color = const Color(0xFF1E3A5F)
       ..strokeWidth = 2.5;
@@ -598,10 +602,10 @@ class IndoorMapPainter extends CustomPainter {
     canvas.drawLine(Offset(0, size.height / 2), Offset(size.width, size.height / 2), wallPaint);
     canvas.drawRect(Offset.zero & size, wallPaint..style = PaintingStyle.stroke);
 
-    _drawText(canvas, 'PhÃ²ng 3', Offset(12, 12), const Color(0xFF64748B));
-    _drawText(canvas, 'PhÃ²ng 4', Offset(size.width / 2 + 12, 12), const Color(0xFF64748B));
-    _drawText(canvas, 'PhÃ²ng 1', Offset(12, size.height / 2 + 12), const Color(0xFF64748B));
-    _drawText(canvas, 'PhÃ²ng 2', Offset(size.width / 2 + 12, size.height / 2 + 12), const Color(0xFF64748B));
+    _drawText(canvas, 'Phòng 3', Offset(12, 12), const Color(0xFF64748B));
+    _drawText(canvas, 'Phòng 4', Offset(size.width / 2 + 12, 12), const Color(0xFF64748B));
+    _drawText(canvas, 'Phòng 1', Offset(12, size.height / 2 + 12), const Color(0xFF64748B));
+    _drawText(canvas, 'Phòng 2', Offset(size.width / 2 + 12, size.height / 2 + 12), const Color(0xFF64748B));
 
     Offset toCanvas(double x, double y) {
       final cx = (x / mapSize) * size.width;
@@ -609,7 +613,6 @@ class IndoorMapPainter extends CustomPainter {
       return Offset(cx, cy);
     }
 
-    // Ve 3 Beacon va vong tron khoang cach
     for (final n in nodes) {
       final c = toCanvas(n.anchorX, n.anchorY);
       if (n.isActive) {
@@ -631,12 +634,11 @@ class IndoorMapPainter extends CustomPainter {
       );
     }
 
-    // Ve vi tri nguoi dung
     if (userPos != null) {
       final u = toCanvas(userPos!.dx, userPos!.dy);
       canvas.drawCircle(u, 14, Paint()..color = Colors.red.withOpacity(0.22));
       canvas.drawCircle(u, 7, Paint()..color = Colors.red.shade700);
-      _drawText(canvas, 'Báº N', u.translate(-12, 10), Colors.red.shade900, bold: true);
+      _drawText(canvas, 'BẠN', u.translate(-12, 10), Colors.red.shade900, bold: true);
     }
   }
 
@@ -658,4 +660,3 @@ class IndoorMapPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant IndoorMapPainter oldDelegate) => true;
 }
-
