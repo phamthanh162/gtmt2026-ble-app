@@ -27,7 +27,7 @@ class GtmtApp extends StatelessWidget {
 }
 
 // ============================================================================
-// BO LOC KALMAN 1D CHO RSSI
+// BO LOC KALMAN 1D CHO RSSI (PHAN HOI NHANH 2-3 GIAY)
 // ============================================================================
 class Kalman1D {
   double x = -60.0;
@@ -36,7 +36,7 @@ class Kalman1D {
   final double r;
   bool initialized = false;
 
-  Kalman1D({this.q = 0.05, this.r = 4.0});
+  Kalman1D({this.q = 0.5, this.r = 2.0});
 
   double update(double z) {
     if (!initialized) {
@@ -121,6 +121,12 @@ class BeaconNode {
     distanceM = pow(10.0, (txPower1m - filteredRssi) / (10.0 * pathLossN)).toDouble();
     lastSeen = DateTime.now();
   }
+
+  void recalcDistance(double pathLossN) {
+    if (isActive) {
+      distanceM = pow(10.0, (txPower1m - filteredRssi) / (10.0 * pathLossN)).toDouble();
+    }
+  }
 }
 
 // ============================================================================
@@ -140,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isScanning = false;
   bool _demoMode = false;
   double _pathLossN = 2.5;
-  final double _mapSize = 6.0;
+  double _mapSize = 4.0; // Mac dinh 4m x 4m phu hop phong lab
   String _statusText = 'Chưa quét BLE';
 
   StreamSubscription<List<ScanResult>>? _scanSub;
@@ -150,13 +156,23 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final Map<int, BeaconNode> _nodes = {
     1: BeaconNode(nodeId: 1, name: 'GTMT_N1', anchorX: 0.0, anchorY: 0.0),
-    2: BeaconNode(nodeId: 2, name: 'GTMT_N2', anchorX: 6.0, anchorY: 0.0),
-    3: BeaconNode(nodeId: 3, name: 'GTMT_N3', anchorX: 3.0, anchorY: 6.0),
+    2: BeaconNode(nodeId: 2, name: 'GTMT_N2', anchorX: 4.0, anchorY: 0.0),
+    3: BeaconNode(nodeId: 3, name: 'GTMT_N3', anchorX: 2.0, anchorY: 4.0),
   };
+
+  void _syncAnchorsToMapSize() {
+    _nodes[1]!.anchorX = 0.0;
+    _nodes[1]!.anchorY = 0.0;
+    _nodes[2]!.anchorX = _mapSize;
+    _nodes[2]!.anchorY = 0.0;
+    _nodes[3]!.anchorX = _mapSize / 2.0;
+    _nodes[3]!.anchorY = _mapSize;
+  }
 
   @override
   void initState() {
     super.initState();
+    _syncAnchorsToMapSize();
     _adapterSub = FlutterBluePlus.adapterState.listen((state) {
       if (state != BluetoothAdapterState.on && _isScanning) {
         _stopScan();
@@ -244,7 +260,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _emitDemoPackets() {
     final rng = Random();
-    final baseRssi = {1: -73, 2: -69, 3: -66};
+    final baseRssi = {1: -73, 2: -64, 3: -70};
     final baseTemp = {1: 262, 2: 268, 3: 272};
     final baseHum = {1: 485, 2: 510, 3: 495};
     final baseLux = {1: 218, 2: 185, 3: 310};
@@ -285,7 +301,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Giai thuat Tam giac dac 2D (Trilateration) tu 3 Beacon
+  // Ket hop Tam giac dac 2D (Trilateration) + Trong so nghich dao binh phuong (1/d^2)
   Offset? _computeUserPosition() {
     final n1 = _nodes[1]!;
     final n2 = _nodes[2]!;
@@ -296,6 +312,15 @@ class _HomeScreenState extends State<HomeScreen> {
     final x2 = n2.anchorX, y2 = n2.anchorY, r2 = n2.distanceM;
     final x3 = n3.anchorX, y3 = n3.anchorY, r3 = n3.distanceM;
 
+    // 1. Trong so nghich dao binh phuong (bam sat beacon gan nhat)
+    final w1 = 1.0 / pow(r1 + 0.25, 2);
+    final w2 = 1.0 / pow(r2 + 0.25, 2);
+    final w3 = 1.0 / pow(r3 + 0.25, 2);
+    final wSum = w1 + w2 + w3;
+    final wx = (w1 * x1 + w2 * x2 + w3 * x3) / wSum;
+    final wy = (w1 * y1 + w2 * y2 + w3 * y3) / wSum;
+
+    // 2. Tam giac dac 2D
     final a = 2 * (x2 - x1);
     final b = 2 * (y2 - y1);
     final c = r1 * r1 - r2 * r2 - x1 * x1 + x2 * x2 - y1 * y1 + y2 * y2;
@@ -305,12 +330,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final f = r2 * r2 - r3 * r3 - x2 * x2 + x3 * x3 - y2 * y2 + y3 * y3;
 
     final det = a * e - b * d;
-    if (det.abs() < 1e-6) return null;
+    if (det.abs() < 1e-6) {
+      return Offset(wx.clamp(0.0, _mapSize), wy.clamp(0.0, _mapSize));
+    }
 
-    double x = (c * e - f * b) / det;
-    double y = (a * f - d * c) / det;
-    x = x.clamp(0.0, _mapSize);
-    y = y.clamp(0.0, _mapSize);
+    final tx = ((c * e - f * b) / det).clamp(0.0, _mapSize);
+    final ty = ((a * f - d * c) / det).clamp(0.0, _mapSize);
+
+    // Pha tron 40% Tam giac dac + 60% Weighted Centroid de chong nhieu phan xa
+    final x = (0.4 * tx + 0.6 * wx).clamp(0.0, _mapSize);
+    final y = (0.4 * ty + 0.6 * wy).clamp(0.0, _mapSize);
     return Offset(x, y);
   }
 
@@ -524,6 +553,23 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
+                  'Kích thước phòng: ${_mapSize.toStringAsFixed(1)} m × ${_mapSize.toStringAsFixed(1)} m',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Slider(
+                  value: _mapSize,
+                  min: 3.0,
+                  max: 8.0,
+                  divisions: 10,
+                  label: '${_mapSize.toStringAsFixed(1)} m',
+                  onChanged: (v) {
+                    setState(() {
+                      _mapSize = v;
+                      _syncAnchorsToMapSize();
+                    });
+                  },
+                ),
+                Text(
                   'Hệ số suy hao môi trường n = ${_pathLossN.toStringAsFixed(1)} (Hiệu chỉnh RSSI)',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
@@ -533,7 +579,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   max: 4.0,
                   divisions: 22,
                   label: _pathLossN.toStringAsFixed(1),
-                  onChanged: (v) => setState(() => _pathLossN = v),
+                  onChanged: (v) {
+                    setState(() {
+                      _pathLossN = v;
+                      for (final n in _nodes.values) {
+                        n.recalcDistance(_pathLossN);
+                      }
+                    });
+                  },
                 ),
               ],
             ),
@@ -589,8 +642,9 @@ class IndoorMapPainter extends CustomPainter {
       ..color = const Color(0xFFCBD5E1)
       ..strokeWidth = 1;
 
-    for (int i = 0; i <= 6; i++) {
-      final pos = size.width * i / 6.0;
+    final steps = mapSize.round().clamp(3, 8);
+    for (int i = 0; i <= steps; i++) {
+      final pos = size.width * i / steps;
       canvas.drawLine(Offset(pos, 0), Offset(pos, size.height), gridPaint);
       canvas.drawLine(Offset(0, pos), Offset(size.width, pos), gridPaint);
     }
