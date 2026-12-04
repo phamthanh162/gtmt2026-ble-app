@@ -27,7 +27,7 @@ class GtmtApp extends StatelessWidget {
 }
 
 // ============================================================================
-// BO LOC KALMAN 1D CHO RSSI (PHAN HOI NHANH 2-3 GIAY)
+// BO LOC KALMAN 1D CHO RSSI (CAN BANG MUOT VA NHAY)
 // ============================================================================
 class Kalman1D {
   double x = -60.0;
@@ -36,7 +36,7 @@ class Kalman1D {
   final double r;
   bool initialized = false;
 
-  Kalman1D({this.q = 0.5, this.r = 2.0});
+  Kalman1D({this.q = 0.12, this.r = 4.0});
 
   double update(double z) {
     if (!initialized) {
@@ -149,6 +149,9 @@ class _HomeScreenState extends State<HomeScreen> {
   double _mapSize = 4.0; // Mac dinh 4m x 4m phu hop phong lab
   String _statusText = 'Chưa quét BLE';
 
+  Offset? _smoothPos;
+  int? _currentRoom;
+
   StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
   Timer? _demoTimer;
@@ -178,7 +181,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _stopScan();
       }
     });
-    _uiTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    // Cap nhat giao dien & vi tri dinh ky moi 500ms cho muot va chong giat
+    _uiTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      _updateSmoothedPosition();
       if (mounted) setState(() {});
     });
   }
@@ -213,7 +218,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
     await _scanSub?.cancel();
     _scanSub = FlutterBluePlus.scanResults.listen((results) {
-      bool changed = false;
       for (final r in results) {
         final mfg = r.advertisementData.manufacturerData;
         if (mfg.containsKey(companyId)) {
@@ -227,12 +231,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 _pathLossN,
                 r.advertisementData.advName,
               );
-              changed = true;
             }
           }
         }
       }
-      if (changed && mounted) setState(() {});
     });
 
     try {
@@ -293,16 +295,16 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _demoMode = val);
     if (val) {
       _emitDemoPackets();
+      _updateSmoothedPosition();
       setState(() {});
       _demoTimer = Timer.periodic(const Duration(seconds: 2), (_) {
         _emitDemoPackets();
-        if (mounted) setState(() {});
       });
     }
   }
 
   // Ket hop Tam giac dac 2D (Trilateration) + Trong so nghich dao binh phuong (1/d^2)
-  Offset? _computeUserPosition() {
+  Offset? _computeRawPosition() {
     final n1 = _nodes[1]!;
     final n2 = _nodes[2]!;
     final n3 = _nodes[3]!;
@@ -312,7 +314,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final x2 = n2.anchorX, y2 = n2.anchorY, r2 = n2.distanceM;
     final x3 = n3.anchorX, y3 = n3.anchorY, r3 = n3.distanceM;
 
-    // 1. Trong so nghich dao binh phuong (bam sat beacon gan nhat)
     final w1 = 1.0 / pow(r1 + 0.25, 2);
     final w2 = 1.0 / pow(r2 + 0.25, 2);
     final w3 = 1.0 / pow(r3 + 0.25, 2);
@@ -320,7 +321,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final wx = (w1 * x1 + w2 * x2 + w3 * x3) / wSum;
     final wy = (w1 * y1 + w2 * y2 + w3 * y3) / wSum;
 
-    // 2. Tam giac dac 2D
     final a = 2 * (x2 - x1);
     final b = 2 * (y2 - y1);
     final c = r1 * r1 - r2 * r2 - x1 * x1 + x2 * x2 - y1 * y1 + y2 * y2;
@@ -337,14 +337,61 @@ class _HomeScreenState extends State<HomeScreen> {
     final tx = ((c * e - f * b) / det).clamp(0.0, _mapSize);
     final ty = ((a * f - d * c) / det).clamp(0.0, _mapSize);
 
-    // Pha tron 40% Tam giac dac + 60% Weighted Centroid de chong nhieu phan xa
     final x = (0.4 * tx + 0.6 * wx).clamp(0.0, _mapSize);
     final y = (0.4 * ty + 0.6 * wy).clamp(0.0, _mapSize);
     return Offset(x, y);
   }
 
-  int _getRoomNumber(Offset pos) {
+  // Lam muot toa do 2D (EMA + Deadband) va chong nhay phong (Hysteresis)
+  void _updateSmoothedPosition() {
+    final raw = _computeRawPosition();
+    if (raw == null) {
+      _smoothPos = null;
+      _currentRoom = null;
+      return;
+    }
+
+    if (_smoothPos == null) {
+      _smoothPos = raw;
+    } else {
+      const double alpha = 0.25;
+      final nx = _smoothPos!.dx + alpha * (raw.dx - _smoothPos!.dx);
+      final ny = _smoothPos!.dy + alpha * (raw.dy - _smoothPos!.dy);
+      final distMove = sqrt(pow(nx - _smoothPos!.dx, 2) + pow(ny - _smoothPos!.dy, 2));
+      if (distMove > 0.04) {
+        _smoothPos = Offset(nx.clamp(0.0, _mapSize), ny.clamp(0.0, _mapSize));
+      }
+    }
+
+    final p = _smoothPos!;
     final half = _mapSize / 2.0;
+    const double margin = 0.25; // Vung tre 25cm chong nhay phong tai vach bien
+
+    if (_currentRoom == null) {
+      _currentRoom = _roomStrict(p, half);
+    } else {
+      bool stillInside = false;
+      switch (_currentRoom) {
+        case 1:
+          stillInside = (p.dx <= half + margin) && (p.dy <= half + margin);
+          break;
+        case 2:
+          stillInside = (p.dx >= half - margin) && (p.dy <= half + margin);
+          break;
+        case 3:
+          stillInside = (p.dx <= half + margin) && (p.dy >= half - margin);
+          break;
+        case 4:
+          stillInside = (p.dx >= half - margin) && (p.dy >= half - margin);
+          break;
+      }
+      if (!stillInside) {
+        _currentRoom = _roomStrict(p, half);
+      }
+    }
+  }
+
+  int _roomStrict(Offset pos, double half) {
     if (pos.dx <= half && pos.dy <= half) return 1;
     if (pos.dx > half && pos.dy <= half) return 2;
     if (pos.dx <= half && pos.dy > half) return 3;
@@ -353,7 +400,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pos = _computeUserPosition();
     return Scaffold(
       appBar: AppBar(
         title: const Text('GTMT 2026 BLE Monitor'),
@@ -397,7 +443,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           Expanded(
-            child: _tabIndex == 0 ? _buildSensorTab() : _buildPositionTab(pos),
+            child: _tabIndex == 0 ? _buildSensorTab() : _buildPositionTab(_smoothPos, _currentRoom),
           ),
         ],
       ),
@@ -490,8 +536,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildPositionTab(Offset? pos) {
-    final room = pos != null ? _getRoomNumber(pos) : null;
+  Widget _buildPositionTab(Offset? pos, int? room) {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
